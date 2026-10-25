@@ -486,3 +486,45 @@ fn test_the_model_survives_a_remount()
     let back = nvfs.mount(vol.unmount())
     want(back.status(), EOk)
     test.assert_true(agrees(back), "the remounted volume agrees")
+
+fn swap(vol: Volume<RamFlash>, a: Str, b: Str, t: Str) [mutate, ffi]
+    want(vol.rename(a, t), EOk)
+    want(vol.rename(b, a), EOk)
+    want(vol.rename(t, b), EOk)
+
+@test
+fn test_names_swapped_through_a_third_resolve_to_the_other_file()
+    let vol = fresh(32)
+    want(vol.mkdir("/d"), EOk)
+    want(file_write(vol, "/d/a", pattern(10, 1)), EOk)
+    want(file_write(vol, "/d/b", pattern(200, 2)), EOk)
+    swap(vol, "/d/a", "/d/b", "/d/t")
+    test.assert_eq(read_all(vol, "/d/a"), pattern(200, 2))
+    test.assert_eq(read_all(vol, "/d/b"), pattern(10, 1))
+    swap(vol, "/d/a", "/d/b", "/d/t")
+    test.assert_eq(read_all(vol, "/d/a"), pattern(10, 1))
+    test.assert_eq(read_all(vol, "/d/b"), pattern(200, 2))
+    // a rotation of three names
+    want(file_write(vol, "/d/c", pattern(30, 3)), EOk)
+    want(vol.rename("/d/a", "/d/t"), EOk)
+    want(vol.rename("/d/b", "/d/a"), EOk)
+    want(vol.rename("/d/c", "/d/b"), EOk)
+    want(vol.rename("/d/t", "/d/c"), EOk)
+    test.assert_eq(read_all(vol, "/d/a"), pattern(200, 2))
+    test.assert_eq(read_all(vol, "/d/b"), pattern(30, 3))
+    test.assert_eq(read_all(vol, "/d/c"), pattern(10, 1))
+    // a name renamed away and made again
+    want(vol.rename("/d/a", "/d/z"), EOk)
+    want(file_write(vol, "/d/a", pattern(5, 4)), EOk)
+    want(vol.rename("/d/z", "/d/y"), EOk)
+    test.assert_eq(read_all(vol, "/d/a"), pattern(5, 4))
+    test.assert_eq(read_all(vol, "/d/y"), pattern(200, 2))
+    test.assert_eq(audit_dir(vol), 4)
+    let back = nvfs.mount(vol.unmount())
+    test.assert_eq(read_all(back, "/d/y"), pattern(200, 2))
+    test.assert_eq(audit_dir(back), 4)
+
+fn audit_dir(vol: Volume<RamFlash>) -> Int [mutate, ffi]
+    match dir_list(vol, "/d")
+        DLErr(e) => 0 - 1
+        DLOk(es) => list.len(es)
