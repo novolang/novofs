@@ -393,7 +393,7 @@ fn pat(n: Int, seed: Int) -> [Int]
 
 var name_count = 6
 
-fn name_of(k: Int) -> Str
+fn name_of(k: Int) -> Str [mutate]
     "/d/n${k % name_count}"
 
 // Whether the volume holds exactly the model's files.
