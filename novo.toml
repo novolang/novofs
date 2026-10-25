@@ -1,6 +1,6 @@
 [package]
 name        = "novofs"
-version     = "0.3.0"
+version     = "0.3.1"
 description = "A power-loss-resilient filesystem for a microcontroller's NOR flash, written in novo-lang and modelled on littlefs: a Flash trait a device implements, the device over a board's reserved flash region, copy-on-write metadata pairs, CRC-checked commits, CTZ skip-list files, and a mounted volume whose operations each take a path."
 license     = "Apache-2.0"
 category    = "embedded"
@@ -12,7 +12,7 @@ maintainers = ["novo-lang"]
 # The toolchain floor: the volume implements `FileSystem[mutate, e]`,
 # forwarding the effect parameter its struct binds on `D: Flash[e]`
 # (SPEC § 5.6, "An impl forwards it"), which 0.20.1 first accepts.
-novo        = ">= 0.20.1"
+novo        = ">= 0.21.1"
 
 # A library: no `main`.  The image tool, the RAM and image-file devices
 # and the host's view of a volume are the novofs-tools package.
