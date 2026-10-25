@@ -1,0 +1,529 @@
+// Metadata that checksums correctly but says something the volume cannot hold: every byte of every record of a built volume rewritten with its checksum recomputed, then mounted and used.
+
+use std.test
+use std.bytes
+use std.list
+
+use crc
+use nvfs
+
+// ── The RAM flash device (the novofs-tools package ships the same) ──
+
+
+var ram_cells: [Int]  = []
+var ram_counts: [Int] = []
+var ram_bad: [Int]    = []
+var ram_nblocks       = 0
+var ram_last_h        = 0 - 1
+var ram_ops_left      = 0 - 1   // -1: no cut scheduled; 0: power is off
+var ram_tear          = 0 - 1
+var ram_op_count      = 0
+
+// A flash device in memory: `bc` blocks of `bs` bytes, read in units of
+// `rs` bytes and programmed in pages of `ps`, whose cells start at `h`
+// in the module's storage.  `ram_flash` makes one.
+struct RamFlash
+    h: Int
+    rs: Int
+    ps: Int
+    bs: Int
+    bc: Int
+
+// Releases the cells of the most recently made RamFlash, for a test
+// that makes thousands of devices in turn.  The device must not be used
+// afterwards: the next RamFlash reuses its cells.
+//
+// ```novo
+// fn main() [io, mutate]
+//     let dev = ramflash.ram_flash(16, 16, 512, 4)
+//     ramflash.ram_recycle()
+//     println("${ramflash.ram_flash(16, 16, 512, 4).block_count()}")   // 4
+// ```
+fn ram_recycle() [mutate]
+    if ram_last_h >= 0
+        ram_cells = list.take(ram_cells, ram_last_h)
+        ram_last_h = 0 - 1
+
+// A RamFlash of `block_count` blocks of `block_size` bytes, read in
+// units of `read_size` and programmed in pages of `prog_size`, every
+// byte erased to 0xFF.  It resets the erase counts, the failing blocks
+// and the power-cut schedule.
+//
+// ```novo
+// fn main() [io, mutate]
+//     let dev = ramflash.ram_flash(16, 16, 512, 32)
+//     println("${dev.block_size()} x ${dev.block_count()}")   // 512 x 32
+// ```
+fn ram_flash(read_size: Int, prog_size: Int, block_size: Int,
+                 block_count: Int) -> RamFlash [mutate]
+    ram_counts = list.zeros(block_count)
+    ram_bad = list.zeros(block_count)
+    ram_nblocks = block_count
+    ram_ops_left = 0 - 1
+    ram_tear = 0 - 1
+    ram_op_count = 0
+    // The new device's cells follow the others, erased.  The list is
+    // made again rather than extended: list.concat onto this
+    // module-level list leaks one list (novo-lang bug
+    // module-var-list-concat-leaks).
+    let h = list.len(ram_cells)
+    let before = ram_cells
+    ram_cells = list.map(list.range(0, h + block_size * block_count),
+                         i => (if i < h then before[i] else 255))
+    ram_last_h = h
+    RamFlash { h: h, rs: read_size, ps: prog_size, bs: block_size, bc: block_count }
+
+// Schedules a power cut: of the next progs and erases, `after_ops - 1`
+// succeed and the one after them is cut, and every one after the cut
+// fails until `ram_clear_cut`; with `after_ops` at 0 power is off at
+// once.  With `tear` below 0 the cut operation applies nothing; with
+// `tear` at 0 or above a prog applies its first `tear` bytes and an
+// erase erases the first half of its block.
+fn ram_schedule_cut(after_ops: Int, tear: Int) [mutate]
+    ram_ops_left = after_ops
+    ram_tear = tear
+
+// Restores power: no cut is scheduled and every operation runs.
+fn ram_clear_cut() [mutate]
+    ram_ops_left = 0 - 1
+    ram_tear = 0 - 1
+
+// The progs and erases that succeeded since the count was last reset
+// or the most recent RamFlash was made.
+fn ram_op_count_get() -> Int [mutate]
+    ram_op_count
+
+// Sets the count `ram_op_count_get` answers to 0.
+fn ram_op_count_reset() [mutate]
+    ram_op_count = 0
+
+// 0: proceed; 1: this operation is the cut; 2: power is off.
+fn ram_cut_gate() -> Int [mutate]
+    if ram_ops_left < 0
+        0
+    else if ram_ops_left == 0
+        2
+    else
+        ram_ops_left = ram_ops_left - 1
+        if ram_ops_left == 0
+            1
+        else
+            0
+
+// Marks block `b` of the most recent RamFlash as failing every prog and
+// erase from now on.
+fn ram_mark_bad(b: Int) [mutate]
+    if b >= 0 and b < ram_nblocks
+        ram_bad[b] = 1
+
+// Whether block `b` of the most recent RamFlash is marked failing.
+fn ram_is_bad(b: Int) -> Bool [mutate]
+    b >= 0 and b < ram_nblocks and ram_bad[b] == 1
+
+// The erases of block `b` that succeeded since the most recent RamFlash
+// was made.
+fn ram_erase_count(b: Int) -> Int [mutate]
+    if b >= 0 and b < ram_nblocks
+        ram_counts[b]
+    else
+        0
+
+impl Flash[mutate] for RamFlash
+    fn read_size(self) -> Int
+        self.rs
+
+    fn prog_size(self) -> Int
+        self.ps
+
+    fn block_size(self) -> Int
+        self.bs
+
+    fn block_count(self) -> Int
+        self.bc
+
+    fn read(self, block: Int, off: Int, len: Int, var dst: Buf) -> Bool [mutate]
+        dst.clear()
+        if block < 0 or block >= self.bc or off < 0 or len < 0 or len > BUF_CAP
+            false
+        else if off + len > self.bs or off % self.rs != 0 or len % self.rs != 0
+            false
+        else
+            let base = self.h + block * self.bs + off
+            for i in 0..len
+                let _ = dst.push(ram_cells[base + i] as u8)
+            true
+
+    fn prog(self, block: Int, off: Int, var data: Buf) -> Bool [mutate]
+        let len = data.len()
+        if block < 0 or block >= self.bc or off < 0
+            false
+        else if off + len > self.bs or off % self.ps != 0 or len % self.ps != 0
+            false
+        else if ram_is_bad(block)
+            false
+        else
+            let base = self.h + block * self.bs + off
+            let gate = ram_cut_gate()
+            if gate == 2
+                false
+            else if gate == 1
+                // A torn prog: only the first `ram_tear` bytes land.
+                var t = ram_tear
+                if t > len
+                    t = len
+                for it in 0..t
+                    ram_cells[base + it] = ram_cells[base + it] & data[it] as Int
+                false
+            else
+                for i in 0..len
+                    ram_cells[base + i] = ram_cells[base + i] & data[i] as Int
+                ram_op_count = ram_op_count + 1
+                true
+
+    fn erase(self, block: Int) -> Bool [mutate]
+        if block < 0 or block >= self.bc
+            false
+        else if ram_is_bad(block)
+            false
+        else
+            let base = self.h + block * self.bs
+            let gate = ram_cut_gate()
+            if gate == 2
+                false
+            else if gate == 1
+                // A torn erase: only the first half of the block erases.
+                for ih in 0..self.bs / 2
+                    ram_cells[base + ih] = 255
+                false
+            else
+                for i in 0..self.bs
+                    ram_cells[base + i] = 255
+                ram_counts[block] = ram_counts[block] + 1
+                ram_op_count = ram_op_count + 1
+                true
+
+    fn sync(self) -> Bool
+        true
+
+// ── Whole files and listings over a FileSystem ──
+struct BytesSrc
+    b: Bytes
+
+impl ByteSrc for BytesSrc
+    fn src_len(self) -> Int
+        bytes.len(self.b)
+
+    fn src_at(self, i: Int) -> Int
+        bytes.byte_at(self.b, i) ?? 0
+
+// `b` as a source of bytes, for `file_write` and `file_append`.
+//
+// ```novo
+// use std.bytes
+//
+// println("${hostfs.src(bytes.from_str("hello")).src_len()}")   // 5
+// ```
+fn src(b: Bytes) -> BytesSrc
+    BytesSrc { b: b }
+
+// One entry of a directory, as a host program holds it: its name as a
+// string, whether it is a directory, and its size in bytes.
+struct DirEntry
+    name: Str
+    is_dir: Bool
+    size: Int
+
+// The answer of `dir_list`: the entries, or why the directory cannot be
+// listed.
+enum DirListRes
+    DLOk(entries: [DirEntry])
+    DLErr(e: FsError)
+
+// The answer of `file_read` and `file_read_at`: the bytes, or why they
+// cannot be read.
+enum FileRes
+    FOk(data: Bytes)
+    FErr(e: FsError)
+
+// The entries of the directory `path`, in the order the directory holds
+// them, or why it cannot be listed.
+fn dir_list<F: FileSystem[e]>(fsys: F, path: Str) -> DirListRes [e]
+    var at = fsys.list(path)
+    if at.err != EOk
+        return DLErr(at.err)
+    var es: [DirEntry] = []
+    while true
+        match fsys.list_next(at)
+            Some(en) =>
+                es = list.push(es, DirEntry { name: en.name_str(), is_dir: en.is_dir,
+                                              size: en.size })
+            None     =>
+                break
+    DLOk(es)
+
+// `len` bytes of the file `path` from `off`.  A range past the end of
+// the file answers EInvalidConfig, and a directory EIsDir.
+fn file_read_at<F: FileSystem[e]>(fsys: F, path: Str, off: Int, len: Int) -> FileRes [e]
+    match fsys.stat(path)
+        EntErr(err) => FErr(err)
+        EntOk(en)   =>
+            if en.is_dir
+                return FErr(EIsDir)
+            if off < 0 or len < 0 or off + len > en.size
+                return FErr(EInvalidConfig)
+            var out = bytes.zeros(len)
+            var buf: Buf = Vec.new()
+            for chunk in 0..(len + BUF_CAP - 1) / BUF_CAP
+                let at = chunk * BUF_CAP
+                var n = len - at
+                if n > BUF_CAP
+                    n = BUF_CAP
+                let r = fsys.file_read_at(path, off + at, n, var buf)
+                if r != EOk
+                    return FErr(r)
+                for k in 0..n
+                    out = bytes.set_u8(out, at + k, buf[k] as Int)
+            FOk(out)
+
+// The whole content of the file `path`, or why it cannot be read.
+fn file_read<F: FileSystem[e]>(fsys: F, path: Str) -> FileRes [e]
+    match fsys.stat(path)
+        EntErr(err) => FErr(err)
+        EntOk(en)   => file_read_at(fsys, path, 0, en.size)
+
+// Creates or replaces the file `path` with `data`.
+fn file_write<F: FileSystem[e]>(fsys: F, path: Str, data: Bytes) -> FsError [e]
+    fsys.file_write(path, src(data))
+
+// Appends `data` to the file `path`; a missing file is created.
+fn file_append<F: FileSystem[e]>(fsys: F, path: Str, data: Bytes) -> FsError [e]
+    fsys.file_append(path, src(data))
+
+// Programs `data` at (block, off) of any device, for a test that writes
+// a device directly.
+fn prog_bytes<D: Flash[e]>(dev: D, block: Int, off: Int, data: Bytes) -> Bool [e]
+    var buf: Buf = Vec.new()
+    for i in 0..bytes.len(data)
+        let _ = buf.push((bytes.byte_at(data, i) ?? 0) as u8)
+    dev.prog(block, off, buf)
+
+// The `len` bytes at (block, off) of any device, or None when the device
+// refuses the read.
+fn read_bytes<D: Flash[e]>(dev: D, block: Int, off: Int, len: Int) -> ?Bytes [e]
+    var buf: Buf = Vec.new()
+    if not dev.read(block, off, len, buf)
+        return None
+    var out = bytes.zeros(buf.len())
+    for i in 0..buf.len()
+        out = bytes.set_u8(out, i, buf[i] as Int)
+    Some(out)
+
+fn fresh(bc: Int) -> Volume<RamFlash> [mutate, ffi]
+    ram_recycle()
+    let dev = ram_flash(16, 16, 512, bc)
+    let _ = nvfs.format(dev, nvfs.default_config())
+    nvfs.mount(dev)
+
+// Fails unless `got` is `exp`, naming both.
+fn want(got: FsError, exp: FsError)
+    test.assert_eq_str(nvfs.err_str(got), nvfs.err_str(exp))
+
+// `n` bytes counting up from `seed`, modulo 251.
+fn pattern(n: Int, seed: Int) -> Bytes
+    bytes.from_byte_list(list.map(list.range(0, n), i => (seed + i) % 251))
+
+fn read_all(vol: Volume<RamFlash>, p: Str) -> Bytes [mutate, ffi]
+    match file_read(vol, p)
+        FOk(b)  => b
+        FErr(e) => bytes.from_byte_list([])
+
+fn read_err(vol: Volume<RamFlash>, p: Str) -> FsError [mutate, ffi]
+    match file_read(vol, p)
+        FOk(b)  => EOk
+        FErr(e) => e
+
+fn names(vol: Volume<RamFlash>, p: Str) -> Str [mutate, ffi]
+    match dir_list(vol, p)
+        DLErr(e) => "err " + nvfs.err_str(e)
+        DLOk(es) =>
+            var s = ""
+            for en in es
+                s = s + en.name + ";"
+            s
+
+// ── Workloads and the audit ──
+
+// Every file under `dir` read whole, its length checked against the
+// size the listing gave; the number of files, or -1 when any entry
+// cannot be read.
+fn audit<F: FileSystem[e]>(fsys: F, dir: Str) -> Int [e]
+    var at: Listing = fsys.list(dir)
+    if at.err != EOk
+        return -1
+    var n = 0
+    while true
+        match fsys.list_next(var at)
+            None     => break
+            Some(en) =>
+                let p = (if dir == "/" then "/" else dir + "/") + en.name_str()
+                if en.is_dir
+                    let k = audit(fsys, p)
+                    if k < 0
+                        return -1
+                    n = n + k
+                else
+                    match file_read(fsys, p)
+                        FOk(b)  =>
+                            if bytes.len(b) != en.size
+                                return -1
+                            n = n + 1
+                        FErr(e) => return -1
+    n
+
+fn put<F: FileSystem[e]>(fsys: F, p: Str, n: Int, seed: Int) [e]
+    let _ = file_write(fsys, p, pattern(n, seed))
+
+// One pass over every operation the volume has.
+fn workload<F: FileSystem[e]>(fsys: F, round: Int) [e]
+    let _ = fsys.mkdir("/d")
+    put(fsys, "/d/a", 40, round)
+    put(fsys, "/d/big", 1500, round)
+    put(fsys, "/f", 300, round)
+    let _ = file_append(fsys, "/d/big", pattern(700, round + 1))
+    let _ = fsys.rename("/d/a", "/d/b")
+    let _ = fsys.rename("/d/b", "/d/c")
+    let _ = fsys.file_truncate("/d/big", 600)
+    let _ = fsys.remove("/f")
+    let _ = fsys.mkdir("/d/sub")
+    put(fsys, "/d/sub/x", 20, round)
+    let _ = fsys.remove("/d/c")
+    put(fsys, "/d/big", 2000, round + 2)
+    let _ = fsys.file_truncate("/d/big", 0)
+    let _ = fsys.remove("/d/sub/x")
+    let _ = fsys.remove("/d/sub")
+
+// A directory churned until its metadata pair compacts: files made and
+// removed in turn.
+fn churn<F: FileSystem[e]>(fsys: F, rounds: Int) [e]
+    let _ = fsys.mkdir("/m")
+    for r in 0..rounds
+        for k in 0..6
+            put(fsys, "/m/n" + str(r % 5) + "_" + str(k), 20 + k, r)
+        for k in 0..6
+            let _ = fsys.remove("/m/n" + str(r % 5) + "_" + str(k))
+        put(fsys, "/m/keep" + str(r % 3), 30, r)
+
+fn str(n: Int) -> Str
+    "${n}"
+
+// A volume with directories, an inline file, chained files and a
+// compacted directory, unmounted.
+fn built() -> RamFlash [mutate, ffi]
+    let vol = fresh(16)
+    workload(vol, 1)
+    put(vol, "/keep", 900, 5)
+    put(vol, "/small", 12, 6)
+    let _ = vol.mkdir("/d")
+    put(vol, "/d/mid", 300, 7)
+    churn(vol, 8)
+    vol.unmount()
+
+// Damages the byte at `off` of `block`: mode 0 clears it, 1 clears its
+// high nibble, 2 erases the whole block, 3 clears the page it lies in.
+fn damage(dev: RamFlash, block: Int, off: Int, mode: Int) [mutate, ffi]
+    if mode == 2
+        let _ = dev.erase(block)
+        return
+    let ps = dev.prog_size()
+    let start = off - off % ps
+    var page = bytes.from_byte_list(list.map(list.range(0, ps), i => 255))
+    if mode == 3
+        page = bytes.from_byte_list(list.map(list.range(0, ps), i => 0))
+    else
+        page = bytes.set_u8(page, off % ps, (if mode == 0 then 0 else 15))
+    let _ = prog_bytes(dev, block, start, page)
+
+// What mounting and using the damaged volume does: 0 when it did not
+// mount, 1 when it mounted and every operation answered.
+fn use_damaged(dev: RamFlash) -> Int [mutate, ffi]
+    let vol = nvfs.mount(dev)
+    if vol.status() != EOk
+        return 0
+    let _ = audit(vol, "/")
+    workload(vol, 8)
+    churn(vol, 2)
+    let _ = audit(vol, "/")
+    1
+
+// ── Rewriting a record under a good checksum ──
+
+// The CRC-32C of bytes `lo` up to `hi` of `b`.
+fn crc_of(b: Bytes, lo: Int, hi: Int) -> Int
+    var c = 0xFFFFFFFF
+    for i in lo..hi
+        c = crc.crc32c_step(c, bytes.byte_at(b, i) ?? 0)
+    c ^ 0xFFFFFFFF
+
+fn le16(b: Bytes, o: Int) -> Int
+    (bytes.byte_at(b, o) ?? 0) + 256 * (bytes.byte_at(b, o + 1) ?? 0)
+
+// Block `block` erased and programmed again with `b`.
+fn rewrite(dev: RamFlash, block: Int, b: Bytes) [mutate, ffi]
+    let _ = dev.erase(block)
+    let ps = dev.prog_size()
+    for pg in 0..bytes.len(b) / ps
+        let _ = prog_bytes(dev, block, pg * ps, bytes.slice(b, pg * ps, ps))
+
+// Sets byte `idx` of the record at `o` in `block` to `v` and stores the
+// checksum of the record as it now reads.
+fn patch(dev: RamFlash, block: Int, o: Int, idx: Int, v: Int) [mutate, ffi]
+    var b = read_bytes(dev, block, 0, 512) ?? bytes.zeros(512)
+    if o + idx >= 512
+        return
+    b = bytes.set_u8(b, o + idx, v)
+    let len = le16(b, o + 2)
+    if o + 8 + len <= 512
+        let c = crc_of(b, o, o + 4 + len)
+        for k in 0..4
+            b = bytes.set_u8(b, o + 4 + len + k, (c >>> (8 * k)) & 255)
+        rewrite(dev, block, b)
+
+// The offsets of the records of `block`, found the way a reader would:
+// each is padded to the program unit and the first erased type byte
+// ends the log.
+fn records(dev: RamFlash, block: Int) -> [Int] [mutate, ffi]
+    let b = read_bytes(dev, block, 0, 512) ?? bytes.zeros(512)
+    let ps = dev.prog_size()
+    var out: [Int] = []
+    var o = ps
+    for step in 0..64
+        if o + 8 > 512 or (bytes.byte_at(b, o) ?? 255) == 255
+            break
+        let n = 8 + le16(b, o + 2)
+        if o + n > 512
+            break
+        out = list.push(out, o)
+        o = o + n + (ps - n % ps) % ps
+    out
+
+@test
+fn test_every_record_byte_rewritten_under_a_good_checksum_is_survived()
+    // The record map is taken first: building a device recycles the
+    // cells of the one before it.
+    var spots: [[Int]] = []
+    let probe = built()
+    for block in 0..16
+        for o in records(probe, block)
+            let len = le16(read_bytes(probe, block, 0, 512) ?? bytes.zeros(512), o + 2)
+            spots = list.push(spots, [block, o, len])
+    var cases = 0
+    var mounted = 0
+    for sp in spots
+        for idx in 0..4 + sp[2]
+            for v in [0, 1, 7, 128, 255]
+                let dev = built()
+                patch(dev, sp[0], sp[1], idx, v)
+                mounted = mounted + use_damaged(dev)
+                cases = cases + 1
+    test.assert_true(cases > 500, "${cases} rewrites tried")
+    test.assert_true(mounted > 0, "some rewritten volumes still mount")
