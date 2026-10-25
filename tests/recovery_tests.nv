@@ -460,7 +460,14 @@ fn test_the_workload_leaves_a_volume_that_audits()
 // Runs `workload` and `churn` on a device whose power is cut after `k`
 // programs and erases, then restores power and remounts.
 fn cut_at(k: Int, tear: Int, bc: Int) -> Int [mutate, ffi]
-    let vol = fresh(bc)
+    cut_geo(16, 16, 512, bc, k, tear)
+
+// The same on a device of the given geometry.
+fn cut_geo(rs: Int, ps: Int, bs: Int, bc: Int, k: Int, tear: Int) -> Int [mutate, ffi]
+    ram_recycle()
+    let dev = ram_flash(rs, ps, bs, bc)
+    let _ = nvfs.format(dev, nvfs.default_config())
+    let vol = nvfs.mount(dev)
     workload(vol, 3)
     ram_op_count_reset()
     ram_schedule_cut(k, tear)
@@ -558,3 +565,13 @@ fn test_wear_levelling_moves_a_pair_that_wears_out()
         if ram_erase_count(b) > most
             most = ram_erase_count(b)
     test.assert_true(most < 60, "the erases spread over the device: ${most}")
+
+@test
+fn test_power_cuts_on_other_geometries()
+    for k in 1..110
+        for tear in [0 - 1, 0, 3, 8, 33]
+            test.assert_true(cut_geo(4, 8, 256, 40, k, tear) >= 0, "4/8/256 cut ${k} tear ${tear}")
+            test.assert_true(cut_geo(64, 64, 512, 24, k, tear) >= 0, "64/64/512 cut ${k} tear ${tear}")
+            test.assert_true(cut_geo(128, 128, 512, 24, k, tear) >= 0, "128/128/512 cut ${k} tear ${tear}")
+            test.assert_true(cut_geo(1, 1, 512, 24, k, tear) >= 0, "1/1/512 cut ${k} tear ${tear}")
+
