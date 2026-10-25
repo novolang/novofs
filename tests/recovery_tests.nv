@@ -389,6 +389,13 @@ impl Flash[mutate] for FaultFlash
 // size the listing gave; the number of files, or -1 when any entry
 // cannot be read.
 fn audit<F: FileSystem[e]>(fsys: F, dir: Str) -> Int [e]
+    audit_to(fsys, dir, 0)
+
+// `audit` at a depth: a damaged volume may list a directory inside
+// itself, so the walk stops six levels down.
+fn audit_to<F: FileSystem[e]>(fsys: F, dir: Str, depth: Int) -> Int [e]
+    if depth > 6
+        return -1
     var at: Listing = fsys.list(dir)
     if at.err != EOk
         return -1
@@ -399,7 +406,7 @@ fn audit<F: FileSystem[e]>(fsys: F, dir: Str) -> Int [e]
             Some(en) =>
                 let p = (if dir == "/" then "/" else dir + "/") + en.name_str()
                 if en.is_dir
-                    let k = audit(fsys, p)
+                    let k = audit_to(fsys, p, depth + 1)
                     if k < 0
                         return -1
                     n = n + k

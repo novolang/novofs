@@ -357,6 +357,13 @@ fn names(vol: Volume<RamFlash>, p: Str) -> Str [mutate, ffi]
 // size the listing gave; the number of files, or -1 when any entry
 // cannot be read.
 fn audit<F: FileSystem[e]>(fsys: F, dir: Str) -> Int [e]
+    audit_to(fsys, dir, 0)
+
+// `audit` at a depth: a damaged volume may list a directory inside
+// itself, so the walk stops six levels down.
+fn audit_to<F: FileSystem[e]>(fsys: F, dir: Str, depth: Int) -> Int [e]
+    if depth > 6
+        return -1
     var at: Listing = fsys.list(dir)
     if at.err != EOk
         return -1
@@ -367,7 +374,7 @@ fn audit<F: FileSystem[e]>(fsys: F, dir: Str) -> Int [e]
             Some(en) =>
                 let p = (if dir == "/" then "/" else dir + "/") + en.name_str()
                 if en.is_dir
-                    let k = audit(fsys, p)
+                    let k = audit_to(fsys, p, depth + 1)
                     if k < 0
                         return -1
                     n = n + k
@@ -472,7 +479,7 @@ fn rewrite(dev: RamFlash, block: Int, b: Bytes) [mutate, ffi]
     let _ = dev.erase(block)
     let ps = dev.prog_size()
     for pg in 0..bytes.len(b) / ps
-        let _ = prog_bytes(dev, block, pg * ps, bytes.slice(b, pg * ps, ps))
+        let _ = prog_bytes(dev, block, pg * ps, bytes.slice(b, pg * ps, pg * ps + ps))
 
 // Sets byte `idx` of the record at `o` in `block` to `v` and stores the
 // checksum of the record as it now reads.
@@ -527,3 +534,4 @@ fn test_every_record_byte_rewritten_under_a_good_checksum_is_survived()
                 cases = cases + 1
     test.assert_true(cases > 500, "${cases} rewrites tried")
     test.assert_true(mounted > 0, "some rewritten volumes still mount")
+
