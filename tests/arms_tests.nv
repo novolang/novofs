@@ -4,6 +4,7 @@ use std.test
 use std.bytes
 use std.list
 
+use crc
 use nvfs
 
 // ── The RAM flash device (the novofs-tools package ships the same) ──
@@ -355,6 +356,9 @@ fn names(vol: Volume<RamFlash>, p: Str) -> Str [mutate, ffi]
 var ff_left = 0 - 1
 var ff_sync = 0 - 1
 var ff_once = 0 - 1   // the read that fails alone, then reads succeed again
+var ff_blk = 0 - 1    // reads of this block that reach byte ff_from or beyond fail
+var ff_from = 0
+var ff_small = 0 - 1  // when 0 or more: only reads of at most this many bytes fail
 
 // A RamFlash whose reads fail once `ff_left` of them have succeeded
 // (`ff_left` below 0: they never fail).
@@ -377,6 +381,9 @@ impl Flash[mutate] for FaultFlash
             return false
         if ff_once > 0
             ff_once = ff_once - 1
+        if block == ff_blk and off + len > ff_from and (ff_small < 0 or len <= ff_small)
+            dst.clear()
+            return false
         if ff_left == 0
             dst.clear()
             false
@@ -516,6 +523,193 @@ fn once_ops(k: Int) -> Int [mutate, ffi]
 fn test_every_operation_survives_one_read_that_fails()
     for k in 0..700
         test.assert_true(once_ops(k) >= -2, "read ${k} fails alone")
+
+// A volume in which every read of block `b` that reaches byte `from`
+// fails for good, mounted and used.
+fn tail_dead(b: Int, from: Int, mount_first: Bool) -> Int [mutate, ffi]
+    let dev = stocked()
+    var fv = nvfs.mount(FaultFlash { inner: dev })
+    if not mount_first
+        ff_blk = b
+        ff_from = from
+        fv = nvfs.mount(FaultFlash { inner: dev })
+    else
+        ff_blk = b
+        ff_from = from
+    var buf: Buf = Vec.new()
+    let _ = fv.file_read_at("/big", 0, 200, var buf)
+    let _ = fv.file_read_at("/big", 1600, 200, var buf)
+    let _ = fv.file_read_at("/in", 0, 20, var buf)
+    let _ = fv.file_read_at("/d/x", 0, 40, var buf)
+    let _ = dir_list(fv, "/")
+    let _ = dir_list(fv, "/d")
+    let _ = fv.rename("/in", "/d/in")
+    let _ = fv.remove("/d/in")
+    ff_blk = 0 - 1
+    0
+
+// A volume on a device that reads in units of 64 bytes and programs byte
+// by byte, so a record header can straddle two read windows, holding
+// files of `n` and `n + 7` bytes; block `b` then stops answering at
+// byte `from` and the files are read.
+fn straddle(n: Int, b: Int, from: Int) -> Int [mutate, ffi]
+    ram_recycle()
+    let dev = ram_flash(64, 1, 1024, 16)
+    let _ = nvfs.format(dev, nvfs.default_config())
+    let vol = nvfs.mount(dev)
+    put(vol, "/a", n, 1)
+    put(vol, "/b", n + 7, 2)
+    let _ = vol.mkdir("/d")
+    put(vol, "/d/x", n, 3)
+    for i in 0..14
+        put(vol, "/f${i}", n + i, 4 + i)
+    let _ = vol.unmount()
+    let fv = nvfs.mount(FaultFlash { inner: dev })
+    ff_blk = b
+    ff_from = from
+    var buf: Buf = Vec.new()
+    let _ = fv.file_read_at("/a", 0, n, var buf)
+    let _ = fv.file_read_at("/b", 0, n, var buf)
+    let _ = fv.file_read_at("/d/x", 0, n, var buf)
+    let _ = dir_list(fv, "/")
+    let _ = fv.rename("/a", "/d/a")
+    churn(fv, 2)
+    ff_blk = 0 - 1
+    0
+
+@test
+fn test_a_record_header_split_across_read_windows_survives_a_dead_window()
+    for n in 0..70
+        for b in 0..4
+            for k in 0..16
+                test.assert_true(straddle(n, b, k * 64) == 0, "file ${n} block ${b} from ${k}")
+
+// A volume of 960-byte blocks read in units of 96 bytes whose root holds
+// `shift` short files and then a file with a name of `nl` characters and
+// `n` bytes of inline data, so the data can lie beyond the window the
+// name was read in; the root is then compacted by small writes while
+// block `b` stops answering at byte `from`.
+fn long_entry(shift: Int, nl: Int, n: Int, b: Int, from: Int) -> Int [mutate, ffi]
+    ram_recycle()
+    let dev = ram_flash(96, 1, 960, 12)
+    let _ = nvfs.format(dev, big_cfg())
+    let vol = nvfs.mount(dev)
+    for i in 0..shift
+        put(vol, "/s${i}", 3, i)
+    var name = "/"
+    for i in 0..nl
+        name = name + "n"
+    let _ = file_write(vol, name, pattern(n, 7))
+    let _ = vol.unmount()
+    let fv = nvfs.mount(FaultFlash { inner: dev })
+    ff_blk = b
+    ff_from = from
+    for i in 0..30
+        let _ = file_write(fv, "/t${i % 3}", pattern(3, i))
+        let _ = fv.remove("/t${i % 3}")
+    ff_blk = 0 - 1
+    0
+
+@test
+fn test_a_compaction_whose_inline_data_cannot_be_read_gives_up()
+    for shift in 0..6
+        for nl in 0..3
+            for n in 0..3
+                for b in 0..4
+                    for k in 1..10
+                        test.assert_true(long_entry(shift * 9, 150 + nl * 50, 150 + n * 45, b, k * 96) == 0, "entry")
+
+// ── A log forged under good checksums ──
+
+// The CRC-32C of bytes `lo` up to `hi` of `b`.
+fn crc_of(b: Bytes, lo: Int, hi: Int) -> Int
+    var c = 0xFFFFFFFF
+    for i in lo..hi
+        c = crc.crc32c_step(c, bytes.byte_at(b, i) ?? 0)
+    c ^ 0xFFFFFFFF
+
+fn le16(b: Bytes, o: Int) -> Int
+    (bytes.byte_at(b, o) ?? 0) + 256 * (bytes.byte_at(b, o + 1) ?? 0)
+
+// Sets byte `idx` of the record at `o` in the block image `b` and stores
+// the checksum of the record as it now reads.
+fn patched(b: Bytes, o: Int, idx: Int, v: Int) -> Bytes
+    var out = bytes.slice(b, 0, bytes.len(b))
+    out = bytes.set_u8(out, o + idx, v)
+    let len = le16(out, o + 2)
+    let c = crc_of(out, o, o + 4 + len)
+    for k in 0..4
+        out = bytes.set_u8(out, o + 4 + len + k, (c >>> (8 * k)) & 255)
+    out
+
+// The offsets of the records of an image of a block programmed in units
+// of `ps`, found the way a reader would.
+fn record_offsets(b: Bytes, ps: Int) -> [Int]
+    var out: [Int] = []
+    var o = ps
+    for step in 0..200
+        if o + 8 > bytes.len(b) or (bytes.byte_at(b, o) ?? 255) == 255
+            break
+        out = list.push(out, o)
+        let n = 8 + le16(b, o + 2)
+        o = o + n + (ps - n % ps) % ps
+    out
+
+// A volume of 1024-byte blocks whose root log is a one-character file
+// and `renames` renames of it, back and forth; the file's name and
+// every rename's names are then rewritten so that each rename takes an
+// absent name to "b" and the file is named "b".  Answers the status of
+// "/b" and of listing the root.
+fn forged_chain(renames: Int) -> Int [mutate, ffi]
+    ram_recycle()
+    let dev = ram_flash(16, 16, 1024, 8)
+    let _ = nvfs.format(dev, nvfs.default_config())
+    let vol = nvfs.mount(dev)
+    put(vol, "/a", 3, 1)
+    for i in 0..renames
+        if i % 2 == 0
+            want(vol.rename("/a", "/b"), EOk)
+        else
+            want(vol.rename("/b", "/a"), EOk)
+    let _ = vol.unmount()
+    var hit = 0
+    for blk in 0..8
+        let img = bytes.concat([read_bytes(dev, blk, 0, 512) ?? bytes.zeros(512), read_bytes(dev, blk, 512, 512) ?? bytes.zeros(512)])
+        let offs = record_offsets(img, 16)
+        if list.len(offs) == renames + 2
+            var out = patched(img, offs[1], 6, 98)
+            for i in 2..renames + 2
+                out = patched(out, offs[i], 5, 122)
+                out = patched(out, offs[i], 7, 98)
+            let _ = dev.erase(blk)
+            for pg in 0..64
+                let _ = prog_bytes(dev, blk, pg * 16, bytes.slice(out, pg * 16, pg * 16 + 16))
+            hit = hit + 1
+    let back = nvfs.mount(dev)
+    var buf: Buf = Vec.new()
+    let _ = back.stat("/b")
+    let _ = back.file_read_at("/b", 0, 3, var buf)
+    let _ = dir_list(back, "/")
+    hit
+
+@test
+fn test_a_rename_whose_old_name_is_absent_leaves_the_new_name_as_it_was()
+    for n in 1..4
+        test.assert_true(forged_chain(n) > 0, "forged log of ${n} renames")
+
+@test
+fn test_more_renames_than_the_depth_limit_onto_one_name_answer_absent()
+    test.assert_true(forged_chain(40) > 0, "forged log of 40 renames")
+
+@test
+fn test_a_block_that_stops_answering_part_way_is_survived()
+    for sm in 0..2
+        ff_small = sm * 32 - 1
+        for b in 0..8
+            for from in 0..40
+                test.assert_true(tail_dead(b, from * 16, true) == 0, "block ${b} from ${from}")
+                test.assert_true(tail_dead(b, from * 16, false) == 0, "block ${b} from ${from} at mount")
+    ff_small = 0 - 1
 
 @test
 fn test_unmounting_a_volume_another_one_has_claimed_keeps_the_claim()

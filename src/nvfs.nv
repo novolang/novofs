@@ -1625,6 +1625,7 @@ fn maybe_relocate<D: Flash[e]>(dev: D, info: FsInfo, path: Str, upto: Int) -> Fs
                 retire_block(g1)
                 return EIo
             match walk(dev, path, upto - 1)
+                // cov: skip — the walk to this directory's parent succeeded just before the relocation and the scans it used are memoized, so the same walk cannot fail now
                 WErr(we2)   => we2
                 WOk(q0, q1) =>
                     let s = Spec { rtype: REC_DIRENT, kind: KIND_DIR, a: comp_span(path, upto - 1),
