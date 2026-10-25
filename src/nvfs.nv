@@ -360,7 +360,7 @@ fn rd_win<D: Flash[e]>(dev: D, blk: Int, off: Int, cap: Int) -> Int [mutate, e]
         win = rs
     if start + win > bs
         win = bs - start
-    if not dev.read(blk, start, win, rc)
+    if not dev.read(blk, start, win, var rc)
         rc_blk = -1
         return -1
     rc_blk = blk
@@ -456,7 +456,7 @@ fn wr_flush<D: Flash[e]>(dev: D) [mutate, e]
     if pb.len() > 0
         if not pb_fail
             cache_forget(pb_blk)
-            if not dev.prog(pb_blk, pb_off, pb)
+            if not dev.prog(pb_blk, pb_off, var pb)
                 pb_fail = true
         pb_off = pb_off + pb.len()
         pb.clear()
