@@ -7,7 +7,17 @@ with the pre-1.0 rule that a breaking change bumps the MINOR number.
 
 ## 0.3.1 — 2026-10-25
 
-A call that passes a variable to a `var` parameter now writes the `var` marker, which the 0.21.1 compiler asks for (E2050).  The package needs Novo 0.21.1 or later.  No signature and no behaviour changed.
+The package needs Novo 0.21.1 or later.  No signature changed.
+
+### Fixed
+
+- A failed device read during the allocator's lookahead scan left the blocks it could not read in use but unmarked, so the next `mkdir` or rewrite could reuse a live block.  A scan that met a failing read now counts its whole window as in use, so the allocator hands out nothing from it.
+- A failed device read while `compact` copied a metadata pair sealed a copy that lacked the superblock record, so the next mount answered corrupt.  `compact` now seals no copy after a failed read.
+- Two calls that passed a variable to a `var` parameter without the marker, which the 0.21.1 compiler rejects (E2050): the `dev.read` call that fills a `var` buffer and the `dev.prog` call that takes a `var` buffer.
+
+### Changed
+
+- The package now carries its own tests, run against a RAM flash device, and measures 100% line coverage; the arms that only a board's reserved region reaches are marked `cov: skip` with the reason at each site.
 
 ## 0.3.0 — 2026-10-08
 
