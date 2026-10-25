@@ -391,8 +391,10 @@ fn next(x: Int) -> Int
 fn pat(n: Int, seed: Int) -> [Int]
     list.map(list.range(0, n), i => (seed + i) % 251)
 
+var name_count = 6
+
 fn name_of(k: Int) -> Str
-    "/d/n${k % 6}"
+    "/d/n${k % name_count}"
 
 // Whether the volume holds exactly the model's files.
 fn agrees(vol: Volume<RamFlash>) -> Bool [mutate, ffi]
@@ -478,6 +480,16 @@ fn test_random_operations_keep_the_volume_equal_to_the_model()
         let failed = run_model(vol, seed, 120)
         want(vol.status(), EOk)
         test.assert_true(failed < 120, "some operations succeed")
+
+@test
+fn test_random_operations_on_few_names_reuse_every_name()
+    name_count = 3
+    for seed in 20..60
+        let vol = fresh(32)
+        let failed = run_model(vol, seed, 200)
+        want(vol.status(), EOk)
+        test.assert_true(failed < 200, "some operations succeed")
+    name_count = 6
 
 @test
 fn test_the_model_survives_a_remount()
