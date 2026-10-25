@@ -1,0 +1,39 @@
+// The board's reserved region on the host, which has none: every partition is empty, every access is refused, and a mount of it reports a geometry mismatch.
+
+use std.test
+use std.list
+
+use nvfs
+
+fn want(got: FsError, exp: FsError)
+    test.assert_eq_str(nvfs.err_str(got), nvfs.err_str(exp))
+
+@test
+fn test_the_hosts_region_has_no_blocks_and_a_mount_of_it_is_refused() [io, hw, mutate]
+    let dev = nvfs.region_flash()
+    test.assert_eq(dev.block_count(), 0)
+    test.assert_eq(dev.block_size(), 0)
+    let vol = nvfs.mount_with(dev, nvfs.default_config(), true)
+    want(vol.status(), EGeometry)
+
+@test
+fn test_a_partition_off_the_region_or_off_the_erase_units_has_no_blocks() [io, hw, mutate]
+    let dev = nvfs.region_flash_at(4096, 0)
+    test.assert_eq(dev.block_count(), 0)
+    let neg = nvfs.region_flash_at(0 - 4096, 4096)
+    test.assert_eq(neg.block_count(), 0)
+
+@test
+fn test_every_access_to_the_empty_region_is_refused() [io, hw, mutate]
+    let dev = nvfs.region_flash()
+    var buf: Buf = Vec.new()
+    test.assert_true(dev.read_size() > 0, "the page size is positive")
+    test.assert_eq(dev.prog_size(), dev.read_size())
+    test.assert_true(not dev.read(0, 0, 16, var buf), "read refused")
+    test.assert_true(not dev.read(0 - 1, 0, 16, var buf), "negative block refused")
+    var data: Buf = Vec.new()
+    let _ = data.push(1 as u8)
+    test.assert_true(not dev.prog(0, 0, var data), "prog refused")
+    test.assert_true(not dev.erase(0), "erase refused")
+    test.assert_true(not dev.erase(0 - 1), "negative erase refused")
+    test.assert_true(dev.sync(), "sync answers")

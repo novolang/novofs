@@ -304,8 +304,10 @@ fn release(id: Int) -> Bool [mutate]
 @tier(embedded)
 fn scan_note(blk: Int, r: MetaScan) [mutate]
     if meta_sm_blk0 == blk
+        // cov: skip — a writer forgets the block it programs and nothing scans it before the note, so neither place holds it; the guard keeps a later scan in between from filing the block twice
         meta_sm_res0 = r
     else if meta_sm_blk1 == blk
+        // cov: skip — the same guard for the second place
         meta_sm_res1 = r
     else
         scan_keep(blk, r)
@@ -935,6 +937,7 @@ fn comp_span(p: Str, idx: Int) -> Span
     var i = 0
     for step in 0..n + 1
         if i >= n
+            // cov: skip — only a component index past the last one reaches the end of the path, and every caller passes an index below `comp_count`
             break
         if str.byte_at_or(p, i, 47) == 47
             i = i + 1
@@ -948,15 +951,8 @@ fn comp_span(p: Str, idx: Int) -> Span
                 return Span { lo: i, hi: j }
             count = count + 1
             i = j
+    // cov: skip — only a component index past the last one reaches this line, and every caller passes an index below `comp_count`
     Span { lo: 0, hi: 0 }
-
-@tier(embedded)
-fn last_span(p: Str) -> Span
-    let n = comp_count(p)
-    if n == 0
-        Span { lo: 0, hi: 0 }
-    else
-        comp_span(p, n - 1)
 
 // Component bytes as a name key.  A component longer than a NameBuf
 // keeps its first 256 bytes, which equals no stored name (names are at
