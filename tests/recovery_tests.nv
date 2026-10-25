@@ -575,3 +575,42 @@ fn test_power_cuts_on_other_geometries()
             test.assert_true(cut_geo(128, 128, 512, 24, k, tear) >= 0, "128/128/512 cut ${k} tear ${tear}")
             test.assert_true(cut_geo(1, 1, 512, 24, k, tear) >= 0, "1/1/512 cut ${k} tear ${tear}")
 
+
+fn worn_config(cycles: Int) -> FsConfig
+    let c = nvfs.default_config()
+    FsConfig { block_cycles: cycles, cache_size: c.cache_size, lookahead_size: c.lookahead_size,
+               name_max: c.name_max, file_max: c.file_max, inline_max: c.inline_max }
+
+// A subdirectory rewritten until its pair relocates over and over, on
+// a device whose block `bad` fails (below 0: none) and which `fill`
+// bytes of file data have used up.
+fn wear_dir(bc: Int, bad: Int, fill: Int, cycles: Int) -> Int [mutate, ffi]
+    ram_recycle()
+    let dev = ram_flash(16, 16, 512, bc)
+    let _ = nvfs.format(dev, worn_config(cycles))
+    let vol = nvfs.mount(dev)
+    let _ = vol.mkdir("/w")
+    put(vol, "/fill", fill, 3)
+    if bad >= 0
+        ram_mark_bad(bad)
+    for r in 0..40
+        put(vol, "/w/x", 20 + r % 7, r)
+        put(vol, "/w/y" + str(r % 3), 10, r)
+    let back = nvfs.mount(vol.unmount())
+    if back.status() != EOk
+        return -2
+    audit(back, "/")
+
+@test
+fn test_a_subdirectory_pair_relocates_after_its_cycles()
+    test.assert_true(wear_dir(16, 0 - 1, 0, 2) >= 0, "the volume mounts and audits")
+    test.assert_true(wear_dir(16, 0 - 1, 0, 3) >= 0, "the volume mounts and audits")
+    test.assert_true(wear_dir(16, 0 - 1, 0, 1) >= 0, "the volume mounts and audits")
+
+@test
+fn test_a_relocation_that_meets_a_bad_block_or_a_full_volume_is_survived()
+    for bad in 0..12
+        test.assert_true(wear_dir(12, bad, 0, 2) >= -2, "block ${bad} bad")
+        test.assert_true(wear_dir(12, bad, 3000, 2) >= -2, "block ${bad} bad, nearly full")
+    test.assert_true(wear_dir(8, 0 - 1, 2500, 2) >= -2, "the volume mounts and audits")
+    test.assert_true(wear_dir(7, 0 - 1, 1500, 2) >= -2, "the volume mounts and audits")
