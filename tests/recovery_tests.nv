@@ -487,3 +487,74 @@ fn test_every_torn_operation_leaves_a_mountable_volume()
 fn test_power_cuts_on_a_small_volume()
     for k in 1..120
         test.assert_true(cut_at(k, 16, 8) >= -1, "cut after ${k} operations")
+
+// A volume on a FaultFlash whose `k`+1st read fails, put through every
+// operation; then the device is remounted with reads restored.
+fn fail_read_at(k: Int) -> Int [mutate, ffi]
+    let vol = fresh(32)
+    workload(vol, 1)
+    churn(vol, 4)
+    let dev = vol.unmount()
+    ff_left = k
+    let fv = nvfs.mount(FaultFlash { inner: dev })
+    let a = audit(fv, "/")
+    workload(fv, 7)
+    churn(fv, 3)
+    ff_left = 0 - 1
+    let back = nvfs.mount(dev)
+    if back.status() != EOk
+        return -2
+    audit(back, "/")
+
+@test
+fn test_a_failing_read_never_damages_the_volume()
+    for k in 0..300
+        test.assert_true(fail_read_at(k) >= 0, "read ${k} fails")
+
+@test
+fn test_a_failing_read_answers_an_error()
+    let vol = fresh(16)
+    put(vol, "/a", 700, 1)
+    put(vol, "/b", 20, 2)
+    let dev = vol.unmount()
+    ff_left = 0
+    // mount reads the superblock pair: a refused read there reads as damage
+    want(nvfs.mount(FaultFlash { inner: dev }).status(), ECorrupt)
+    ff_left = 0 - 1
+    want(nvfs.mount(dev).status(), EOk)
+
+// Block `b` fails every prog and erase after the volume holds data.
+fn bad_block(b: Int) -> Int [mutate, ffi]
+    let vol = fresh(16)
+    workload(vol, 1)
+    ram_mark_bad(b)
+    workload(vol, 5)
+    churn(vol, 6)
+    let back = nvfs.mount(vol.unmount())
+    if back.status() != EOk
+        return -2
+    audit(back, "/")
+
+@test
+fn test_a_failing_block_never_damages_the_volume()
+    for b in 0..16
+        test.assert_true(bad_block(b) >= 0, "block ${b} fails")
+
+@test
+fn test_wear_levelling_moves_a_pair_that_wears_out()
+    ram_recycle()
+    let dev = ram_flash(16, 16, 512, 16)
+    let c = nvfs.default_config()
+    want(nvfs.format(dev, FsConfig { block_cycles: 2, cache_size: c.cache_size,
+                                     lookahead_size: c.lookahead_size, name_max: c.name_max,
+                                     file_max: c.file_max, inline_max: c.inline_max }), EOk)
+    let vol = nvfs.mount(dev)
+    for r in 0..60
+        put(vol, "/hot", 30, r)
+    want(vol.status(), EOk)
+    test.assert_eq(bytes.len(read_all(vol, "/hot")), 30)
+    var most = 0
+    for b in 0..16
+        if ram_erase_count(b) > most
+            most = ram_erase_count(b)
+    test.assert_true(most < 60, "the erases spread over the device: ${most}")
