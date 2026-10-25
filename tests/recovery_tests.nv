@@ -353,6 +353,7 @@ fn names(vol: Volume<RamFlash>, p: Str) -> Str [mutate, ffi]
 // ── A device whose reads can be made to fail ──
 
 var ff_left = 0 - 1
+var ff_sync = 0 - 1
 
 // A RamFlash whose reads fail once `ff_left` of them have succeeded
 // (`ff_left` below 0: they never fail).
@@ -380,8 +381,13 @@ impl Flash[mutate] for FaultFlash
         self.inner.prog(block, off, var data)
     fn erase(self, block: Int) -> Bool [mutate]
         self.inner.erase(block)
-    fn sync(self) -> Bool
-        true
+    fn sync(self) -> Bool [mutate]
+        if ff_sync == 0
+            false
+        else
+            if ff_sync > 0
+                ff_sync = ff_sync - 1
+            true
 
 // ── Workloads and the audit ──
 
@@ -621,3 +627,79 @@ fn test_a_relocation_that_meets_a_bad_block_or_a_full_volume_is_survived()
         test.assert_true(wear_dir(12, bad, 3000, 2) >= -2, "block ${bad} bad, nearly full")
     test.assert_true(wear_dir(8, 0 - 1, 2500, 2) >= -2, "the volume mounts and audits")
     test.assert_true(wear_dir(7, 0 - 1, 1500, 2) >= -2, "the volume mounts and audits")
+
+// Every operation once, on a volume holding a chained file, an inline
+// file and a subdirectory.
+fn each_op<F: FileSystem[e]>(fsys: F) [e]
+    let _ = file_append(fsys, "/big", pattern(300, 4))
+    let _ = fsys.file_truncate("/big", 700)
+    let _ = fsys.file_truncate("/big", 1500)
+    let _ = fsys.file_truncate("/in", 5)
+    let _ = fsys.file_truncate("/in", 100)
+    put(fsys, "/big", 1700, 9)
+    put(fsys, "/in", 30, 9)
+    put(fsys, "/n", 130, 9)
+    let _ = fsys.rename("/n", "/d/n")
+    let _ = fsys.remove("/d/x")
+    let _ = fsys.remove("/d")
+    let _ = fsys.mkdir("/e")
+    let _ = fsys.remove("/e")
+    var buf: Buf = Vec.new()
+    let _ = fsys.file_read_at("/big", 600, 200, var buf)
+    let _ = fsys.used_blocks()
+    let _ = audit(fsys, "/")
+
+fn stocked() -> RamFlash [mutate, ffi]
+    let vol = fresh(16)
+    put(vol, "/big", 1800, 1)
+    put(vol, "/in", 20, 2)
+    let _ = vol.mkdir("/d")
+    put(vol, "/d/x", 40, 3)
+    vol.unmount()
+
+// `each_op` on a device whose reads fail after `k` and whose syncs fail
+// after `sk` (a negative count: never), then remounted healthy.
+fn faulty_ops(k: Int, sk: Int) -> Int [mutate, ffi]
+    let dev = stocked()
+    ff_left = k
+    ff_sync = sk
+    let fv = nvfs.mount(FaultFlash { inner: dev })
+    each_op(fv)
+    ff_left = 0 - 1
+    ff_sync = 0 - 1
+    let back = nvfs.mount(dev)
+    if back.status() != EOk
+        return -2
+    audit(back, "/")
+
+@test
+fn test_every_operation_survives_a_read_that_fails()
+    for k in 0..260
+        test.assert_true(faulty_ops(k, 0 - 1) >= 0, "read ${k} fails")
+
+@test
+fn test_every_operation_survives_a_sync_that_fails()
+    for sk in 0..40
+        test.assert_true(faulty_ops(0 - 1, sk) >= -2, "sync ${sk} fails")
+
+@test
+fn test_format_answers_a_sync_that_fails()
+    var refused = 0
+    for sk in 0..6
+        ram_recycle()
+        let dev = ram_flash(16, 16, 512, 16)
+        ff_sync = sk
+        if nvfs.format(FaultFlash { inner: dev }, nvfs.default_config()) == EIo
+            refused = refused + 1
+    ff_sync = 0 - 1
+    test.assert_true(refused > 0, "a failing sync is reported")
+
+@test
+fn test_mount_survives_a_read_that_fails_anywhere()
+    let dev = stocked()
+    for k in 0..400
+        ff_left = k
+        let fv = nvfs.mount(FaultFlash { inner: dev })
+        let _ = audit(fv, "/")
+    ff_left = 0 - 1
+    want(nvfs.mount(dev).status(), EOk)

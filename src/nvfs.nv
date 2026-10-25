@@ -362,6 +362,7 @@ fn rd_win<D: Flash[e]>(dev: D, blk: Int, off: Int, cap: Int) -> Int [mutate, e]
         win = bs - start
     if not dev.read(blk, start, win, var rc)
         rc_blk = -1
+        rd_failed = true
         return -1
     rc_blk = blk
     rc_off = start
@@ -1513,6 +1514,7 @@ fn compact<D: Flash[e]>(dev: D, src_blk: Int, src_limit: Int, dst: Int, rev: Int
         return -1
     wr_begin(dev, dst, meta_off(dev))
     rec_reset(meta_off(dev))
+    rd_failed = false
     var ok = true
     if src_blk >= 0
         let sbr = find_sb(dev, src_blk, src_limit)
@@ -1526,6 +1528,10 @@ fn compact<D: Flash[e]>(dev: D, src_blk: Int, src_limit: Int, dst: Int, rev: Int
             if not en.found
                 break
             ok = emit_ent(dev, en)
+    // A read that failed while copying leaves the copy short of records
+    // (the superblock's among them): it is not sealed.
+    if rd_failed
+        ok = false
     if ok and with_spec
         ok = emit_spec(dev, s, sa, sb, var data)
     let end = wr_pos()
@@ -1961,6 +1967,9 @@ let LA_BITS = 512
 
 var la: Vec[u8; 64] = Vec.new()
 var la_base         = -1
+// Set when a device read fails, so that the allocator's scan of the
+// volume can tell a short answer from a complete one.
+var rd_failed       = false
 var alloc_scanned   = 0
 var walk_budget     = 0
 
@@ -2021,7 +2030,14 @@ fn la_fill<D: Flash[e]>(dev: D, base: Int) [mutate, e]
         let _ = la.push(0 as u8)
     la_base = base
     walk_budget = dev.block_count()
+    rd_failed = false
     walk_mark(dev, 0, 1, 0)
+    // A scan that met a failing read may have missed blocks in use: the
+    // window then counts as used throughout, and the allocator hands out
+    // nothing from it rather than a block a file still holds.
+    if rd_failed
+        for i in 0..LA_BITS / 8
+            la[i] = 255 as u8
 
 // Blocks handed out in the current session, and whether the window
 // still marks every block reachable or handed out (see above).
