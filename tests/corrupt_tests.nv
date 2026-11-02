@@ -8,7 +8,6 @@ use nvfs
 
 // ── The RAM flash device (the novofs-tools package ships the same) ──
 
-
 var ram_cells: [Int]  = []
 var ram_counts: [Int] = []
 var ram_bad: [Int]    = []
@@ -53,8 +52,7 @@ fn ram_recycle() [mutate]
 //     let dev = ramflash.ram_flash(16, 16, 512, 32)
 //     println("${dev.block_size()} x ${dev.block_count()}")   // 512 x 32
 // ```
-fn ram_flash(read_size: Int, prog_size: Int, block_size: Int,
-                 block_count: Int) -> RamFlash [mutate]
+fn ram_flash(read_size: Int, prog_size: Int, block_size: Int, block_count: Int) -> RamFlash [mutate]
     ram_counts = list.zeros(block_count)
     ram_bad = list.zeros(block_count)
     ram_nblocks = block_count
@@ -317,7 +315,7 @@ fn read_bytes<D: Flash[e]>(dev: D, block: Int, off: Int, len: Int) -> ?Bytes [e]
         out = bytes.set_u8(out, i, buf[i] as Int)
     Some(out)
 
-fn fresh(bc: Int) -> Volume<RamFlash> [mutate, ffi]
+fn fresh(bc: Int) -> Volume<RamFlash> [mutate]
     ram_recycle()
     let dev = ram_flash(16, 16, 512, bc)
     let _ = nvfs.format(dev, nvfs.default_config())
@@ -331,17 +329,17 @@ fn want(got: FsError, exp: FsError)
 fn pattern(n: Int, seed: Int) -> Bytes
     bytes.from_byte_list(list.map(list.range(0, n), i => (seed + i) % 251))
 
-fn read_all(vol: Volume<RamFlash>, p: Str) -> Bytes [mutate, ffi]
+fn read_all(vol: Volume<RamFlash>, p: Str) -> Bytes [mutate]
     match file_read(vol, p)
         FOk(b)  => b
         FErr(e) => bytes.from_byte_list([])
 
-fn read_err(vol: Volume<RamFlash>, p: Str) -> FsError [mutate, ffi]
+fn read_err(vol: Volume<RamFlash>, p: Str) -> FsError [mutate]
     match file_read(vol, p)
         FOk(b)  => EOk
         FErr(e) => e
 
-fn names(vol: Volume<RamFlash>, p: Str) -> Str [mutate, ffi]
+fn names(vol: Volume<RamFlash>, p: Str) -> Str [mutate]
     match dir_list(vol, p)
         DLErr(e) => "err " + nvfs.err_str(e)
         DLOk(es) =>
@@ -369,7 +367,8 @@ fn audit_to<F: FileSystem[e]>(fsys: F, dir: Str, depth: Int) -> Int [e]
     var n = 0
     while true
         match fsys.list_next(var at)
-            None     => break
+            None     =>
+                break
             Some(en) =>
                 let p = (if dir == "/" then "/" else dir + "/") + en.name_str()
                 if en.is_dir
@@ -383,7 +382,8 @@ fn audit_to<F: FileSystem[e]>(fsys: F, dir: Str, depth: Int) -> Int [e]
                             if bytes.len(b) != en.size
                                 return -1
                             n = n + 1
-                        FErr(e) => return -1
+                        FErr(e) =>
+                            return -1
     n
 
 fn put<F: FileSystem[e]>(fsys: F, p: Str, n: Int, seed: Int) [e]
@@ -424,7 +424,7 @@ fn str(n: Int) -> Str
 
 // A volume with directories, an inline file, chained files and a
 // compacted directory, unmounted.
-fn built() -> RamFlash [mutate, ffi]
+fn built() -> RamFlash [mutate]
     let vol = fresh(16)
     workload(vol, 1)
     put(vol, "/keep", 900, 5)
@@ -436,7 +436,7 @@ fn built() -> RamFlash [mutate, ffi]
 
 // Damages the byte at `off` of `block`: mode 0 clears it, 1 clears its
 // high nibble, 2 erases the whole block, 3 clears the page it lies in.
-fn damage(dev: RamFlash, block: Int, off: Int, mode: Int) [mutate, ffi]
+fn damage(dev: RamFlash, block: Int, off: Int, mode: Int) [mutate]
     if mode == 2
         let _ = dev.erase(block)
         return
@@ -451,7 +451,7 @@ fn damage(dev: RamFlash, block: Int, off: Int, mode: Int) [mutate, ffi]
 
 // What mounting and using the damaged volume does: 0 when it did not
 // mount, 1 when it mounted and every operation answered.
-fn use_damaged(dev: RamFlash) -> Int [mutate, ffi]
+fn use_damaged(dev: RamFlash) -> Int [mutate]
     let vol = nvfs.mount(dev)
     if vol.status() != EOk
         return 0

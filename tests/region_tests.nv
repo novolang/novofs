@@ -1,7 +1,6 @@
 // The board's reserved region on the host, which has none: every partition is empty, every access is refused, and a mount of it reports a geometry mismatch.
 
 use std.test
-use std.list
 
 use nvfs
 

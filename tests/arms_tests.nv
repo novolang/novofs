@@ -9,7 +9,6 @@ use nvfs
 
 // ── The RAM flash device (the novofs-tools package ships the same) ──
 
-
 var ram_cells: [Int]  = []
 var ram_counts: [Int] = []
 var ram_bad: [Int]    = []
@@ -54,8 +53,7 @@ fn ram_recycle() [mutate]
 //     let dev = ramflash.ram_flash(16, 16, 512, 32)
 //     println("${dev.block_size()} x ${dev.block_count()}")   // 512 x 32
 // ```
-fn ram_flash(read_size: Int, prog_size: Int, block_size: Int,
-                 block_count: Int) -> RamFlash [mutate]
+fn ram_flash(read_size: Int, prog_size: Int, block_size: Int, block_count: Int) -> RamFlash [mutate]
     ram_counts = list.zeros(block_count)
     ram_bad = list.zeros(block_count)
     ram_nblocks = block_count
@@ -318,7 +316,7 @@ fn read_bytes<D: Flash[e]>(dev: D, block: Int, off: Int, len: Int) -> ?Bytes [e]
         out = bytes.set_u8(out, i, buf[i] as Int)
     Some(out)
 
-fn fresh(bc: Int) -> Volume<RamFlash> [mutate, ffi]
+fn fresh(bc: Int) -> Volume<RamFlash> [mutate]
     ram_recycle()
     let dev = ram_flash(16, 16, 512, bc)
     let _ = nvfs.format(dev, nvfs.default_config())
@@ -332,17 +330,17 @@ fn want(got: FsError, exp: FsError)
 fn pattern(n: Int, seed: Int) -> Bytes
     bytes.from_byte_list(list.map(list.range(0, n), i => (seed + i) % 251))
 
-fn read_all(vol: Volume<RamFlash>, p: Str) -> Bytes [mutate, ffi]
+fn read_all(vol: Volume<RamFlash>, p: Str) -> Bytes [mutate]
     match file_read(vol, p)
         FOk(b)  => b
         FErr(e) => bytes.from_byte_list([])
 
-fn read_err(vol: Volume<RamFlash>, p: Str) -> FsError [mutate, ffi]
+fn read_err(vol: Volume<RamFlash>, p: Str) -> FsError [mutate]
     match file_read(vol, p)
         FOk(b)  => EOk
         FErr(e) => e
 
-fn names(vol: Volume<RamFlash>, p: Str) -> Str [mutate, ffi]
+fn names(vol: Volume<RamFlash>, p: Str) -> Str [mutate]
     match dir_list(vol, p)
         DLErr(e) => "err " + nvfs.err_str(e)
         DLOk(es) =>
@@ -353,12 +351,12 @@ fn names(vol: Volume<RamFlash>, p: Str) -> Str [mutate, ffi]
 
 // ── A device whose reads can be made to fail ──
 
-var ff_left = 0 - 1
-var ff_sync = 0 - 1
-var ff_once = 0 - 1   // the read that fails alone, then reads succeed again
-var ff_blk = 0 - 1    // reads of this block that reach byte ff_from or beyond fail
-var ff_from = 0
-var ff_small = 0 - 1  // when 0 or more: only reads of at most this many bytes fail
+var ff_left  = 0 - 1
+var ff_sync  = 0 - 1
+var ff_once  = 0 - 1   // the read that fails alone, then reads succeed again
+var ff_blk   = 0 - 1   // reads of this block that reach byte ff_from or beyond fail
+var ff_from  = 0
+var ff_small = 0 - 1   // when 0 or more: only reads of at most this many bytes fail
 
 // A RamFlash whose reads fail once `ff_left` of them have succeeded
 // (`ff_left` below 0: they never fail).
@@ -368,12 +366,16 @@ struct FaultFlash
 impl Flash[mutate] for FaultFlash
     fn read_size(self) -> Int
         self.inner.read_size()
+
     fn prog_size(self) -> Int
         self.inner.prog_size()
+
     fn block_size(self) -> Int
         self.inner.block_size()
+
     fn block_count(self) -> Int
         self.inner.block_count()
+
     fn read(self, block: Int, off: Int, len: Int, var dst: Buf) -> Bool [mutate]
         if ff_once == 0
             ff_once = 0 - 1
@@ -391,10 +393,13 @@ impl Flash[mutate] for FaultFlash
             if ff_left > 0
                 ff_left = ff_left - 1
             self.inner.read(block, off, len, var dst)
+
     fn prog(self, block: Int, off: Int, var data: Buf) -> Bool [mutate]
         self.inner.prog(block, off, var data)
+
     fn erase(self, block: Int) -> Bool [mutate]
         self.inner.erase(block)
+
     fn sync(self) -> Bool [mutate]
         if ff_sync == 0
             false
@@ -422,7 +427,8 @@ fn audit_to<F: FileSystem[e]>(fsys: F, dir: Str, depth: Int) -> Int [e]
     var n = 0
     while true
         match fsys.list_next(var at)
-            None     => break
+            None     =>
+                break
             Some(en) =>
                 let p = (if dir == "/" then "/" else dir + "/") + en.name_str()
                 if en.is_dir
@@ -436,7 +442,8 @@ fn audit_to<F: FileSystem[e]>(fsys: F, dir: Str, depth: Int) -> Int [e]
                             if bytes.len(b) != en.size
                                 return -1
                             n = n + 1
-                        FErr(e) => return -1
+                        FErr(e) =>
+                            return -1
     n
 
 fn put<F: FileSystem[e]>(fsys: F, p: Str, n: Int, seed: Int) [e]
@@ -496,7 +503,7 @@ fn each_op<F: FileSystem[e]>(fsys: F) [e]
     let _ = fsys.used_blocks()
     let _ = audit(fsys, "/")
 
-fn stocked() -> RamFlash [mutate, ffi]
+fn stocked() -> RamFlash [mutate]
     let vol = fresh(16)
     put(vol, "/big", 1800, 1)
     put(vol, "/in", 20, 2)
@@ -506,7 +513,7 @@ fn stocked() -> RamFlash [mutate, ffi]
 
 // `each_op` on a device whose `k`th read fails and every other read
 // succeeds, then remounted healthy.
-fn once_ops(k: Int) -> Int [mutate, ffi]
+fn once_ops(k: Int) -> Int [mutate]
     let dev = stocked()
     ff_once = k
     let fv = nvfs.mount(FaultFlash { inner: dev })
@@ -526,7 +533,7 @@ fn test_every_operation_survives_one_read_that_fails()
 
 // A volume in which every read of block `b` that reaches byte `from`
 // fails for good, mounted and used.
-fn tail_dead(b: Int, from: Int, mount_first: Bool) -> Int [mutate, ffi]
+fn tail_dead(b: Int, from: Int, mount_first: Bool) -> Int [mutate]
     let dev = stocked()
     var fv = nvfs.mount(FaultFlash { inner: dev })
     if not mount_first
@@ -552,7 +559,7 @@ fn tail_dead(b: Int, from: Int, mount_first: Bool) -> Int [mutate, ffi]
 // by byte, so a record header can straddle two read windows, holding
 // files of `n` and `n + 7` bytes; block `b` then stops answering at
 // byte `from` and the files are read.
-fn straddle(n: Int, b: Int, from: Int) -> Int [mutate, ffi]
+fn straddle(n: Int, b: Int, from: Int) -> Int [mutate]
     ram_recycle()
     let dev = ram_flash(64, 1, 1024, 16)
     let _ = nvfs.format(dev, nvfs.default_config())
@@ -589,7 +596,7 @@ fn test_a_record_header_split_across_read_windows_survives_a_dead_window()
 // `n` bytes of inline data, so the data can lie beyond the window the
 // name was read in; the root is then compacted by small writes while
 // block `b` stops answering at byte `from`.
-fn long_entry(shift: Int, nl: Int, n: Int, b: Int, from: Int) -> Int [mutate, ffi]
+fn long_entry(shift: Int, nl: Int, n: Int, b: Int, from: Int) -> Int [mutate]
     ram_recycle()
     let dev = ram_flash(96, 1, 960, 12)
     let _ = nvfs.format(dev, big_cfg())
@@ -617,7 +624,8 @@ fn test_a_compaction_whose_inline_data_cannot_be_read_gives_up()
             for n in 0..3
                 for b in 0..4
                     for k in 1..10
-                        test.assert_true(long_entry(shift * 9, 150 + nl * 50, 150 + n * 45, b, k * 96) == 0, "entry")
+                        test.assert_true(long_entry(shift * 9, 150 + nl * 50, 150 + n * 45, b, k * 96) == 0,
+                            "entry")
 
 // ── A log forged under good checksums ──
 
@@ -660,7 +668,7 @@ fn record_offsets(b: Bytes, ps: Int) -> [Int]
 // every rename's names are then rewritten so that each rename takes an
 // absent name to "b" and the file is named "b".  Answers the status of
 // "/b" and of listing the root.
-fn forged_chain(renames: Int) -> Int [mutate, ffi]
+fn forged_chain(renames: Int) -> Int [mutate]
     ram_recycle()
     let dev = ram_flash(16, 16, 1024, 8)
     let _ = nvfs.format(dev, nvfs.default_config())
@@ -674,7 +682,8 @@ fn forged_chain(renames: Int) -> Int [mutate, ffi]
     let _ = vol.unmount()
     var hit = 0
     for blk in 0..8
-        let img = bytes.concat([read_bytes(dev, blk, 0, 512) ?? bytes.zeros(512), read_bytes(dev, blk, 512, 512) ?? bytes.zeros(512)])
+        let img = bytes.concat([read_bytes(dev, blk, 0, 512) ?? bytes.zeros(512),
+            read_bytes(dev, blk, 512, 512) ?? bytes.zeros(512)])
         let offs = record_offsets(img, 16)
         if list.len(offs) == renames + 2
             var out = patched(img, offs[1], 6, 98)
@@ -745,7 +754,7 @@ fn refused(e: FsError)
 // A volume of `bc` blocks of `bs` bytes holding a chained file, an
 // inline file and a subdirectory, then `each_op`, `workload` and
 // `churn` on it with the `k`th read failing alone.
-fn geo_once(rs: Int, ps: Int, bs: Int, bc: Int, k: Int) -> Int [mutate, ffi]
+fn geo_once(rs: Int, ps: Int, bs: Int, bc: Int, k: Int) -> Int [mutate]
     ram_recycle()
     let dev = ram_flash(rs, ps, bs, bc)
     let _ = nvfs.format(dev, nvfs.default_config())
@@ -789,8 +798,7 @@ fn big_cfg() -> FsConfig
         lookahead_size: c.lookahead_size,
         name_max: 251,
         file_max: c.file_max,
-        inline_max: 240
-    }
+        inline_max: 240 }
 
 @test
 fn test_a_record_longer_than_the_write_buffer_is_programmed_in_chunks()
@@ -812,7 +820,7 @@ fn test_a_record_longer_than_the_write_buffer_is_programmed_in_chunks()
 
 // Whole-file rewrites on a volume of `bc` blocks until the allocator's
 // cursor has gone round the volume more than once.
-fn rewrites(bc: Int, size: Int, rounds: Int) -> Int [mutate, ffi]
+fn rewrites(bc: Int, size: Int, rounds: Int) -> Int [mutate]
     let vol = fresh(bc)
     for r in 0..rounds
         put(vol, "/a" + str(r % 2), size, r)
@@ -828,7 +836,7 @@ fn test_the_allocator_cursor_wraps_round_a_small_volume()
 
 // A directory of inline files near the inline limit, rewritten until
 // its metadata pair compacts, with the `k`th read failing alone.
-fn inline_once(k: Int) -> Int [mutate, ffi]
+fn inline_once(k: Int) -> Int [mutate]
     let vol = fresh(16)
     let _ = vol.mkdir("/m")
     for r in 0..3
@@ -866,7 +874,7 @@ fn test_a_volume_of_two_blocks_has_nothing_to_allocate()
 // A volume whose directory log holds records of the given sizes, mounted
 // and audited with the `k`th read failing alone: the read that fails
 // can be the one that opens the window the next record header lies in.
-fn sized_once(bs: Int, a: Int, b: Int, k: Int) -> Int [mutate, ffi]
+fn sized_once(bs: Int, a: Int, b: Int, k: Int) -> Int [mutate]
     ram_recycle()
     let dev = ram_flash(16, 16, bs, 8)
     let _ = nvfs.format(dev, nvfs.default_config())
@@ -894,7 +902,7 @@ fn test_one_failed_read_while_logs_of_every_record_size_are_scanned()
 
 // A directory log longer than one read window, mounted and listed with
 // the `k`th read failing alone.
-fn long_log_once(bs: Int, files: Int, k: Int) -> Int [mutate, ffi]
+fn long_log_once(bs: Int, files: Int, k: Int) -> Int [mutate]
     ram_recycle()
     let dev = ram_flash(16, 16, bs, 8)
     let _ = nvfs.format(dev, nvfs.default_config())
@@ -923,7 +931,7 @@ fn test_one_failed_read_while_a_log_longer_than_a_window_is_scanned()
 // A log of `files` records each carrying `a` bytes, built on a device
 // read in units of `rs` bytes, then mounted and listed again and again
 // with each of the first `reads` reads failing alone.
-fn every_read_of_a_log(rs: Int, bs: Int, files: Int, a: Int, reads: Int) -> Int [mutate, ffi]
+fn every_read_of_a_log(rs: Int, bs: Int, files: Int, a: Int, reads: Int) -> Int [mutate]
     ram_recycle()
     let dev = ram_flash(rs, 16, bs, 8)
     let _ = nvfs.format(dev, nvfs.default_config())
@@ -950,7 +958,7 @@ fn test_a_failed_read_at_every_window_edge_of_a_log_is_survived()
 
 // `every_read_of_a_log`, with operations after the mount, so a failed
 // read can land in a header walk or a compaction.
-fn every_read_of_a_busy_log(rs: Int, bs: Int, files: Int, a: Int, reads: Int) -> Int [mutate, ffi]
+fn every_read_of_a_busy_log(rs: Int, bs: Int, files: Int, a: Int, reads: Int) -> Int [mutate]
     ram_recycle()
     let dev = ram_flash(rs, 16, bs, 10)
     let _ = nvfs.format(dev, nvfs.default_config())

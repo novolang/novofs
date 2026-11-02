@@ -1966,9 +1966,9 @@ var la: Vec[u8; 64] = Vec.new()
 var la_base         = -1
 // Set when a device read fails, so that the allocator's scan of the
 // volume can tell a short answer from a complete one.
-var rd_failed       = false
-var alloc_scanned   = 0
-var walk_budget     = 0
+var rd_failed     = false
+var alloc_scanned = 0
+var walk_budget   = 0
 
 @tier(embedded)
 fn la_mark(b: Int) [mutate]

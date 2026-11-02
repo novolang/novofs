@@ -8,7 +8,6 @@ use nvfs
 
 // ── The RAM flash device (the novofs-tools package ships the same) ──
 
-
 var ram_cells: [Int]  = []
 var ram_counts: [Int] = []
 var ram_bad: [Int]    = []
@@ -53,8 +52,7 @@ fn ram_recycle() [mutate]
 //     let dev = ramflash.ram_flash(16, 16, 512, 32)
 //     println("${dev.block_size()} x ${dev.block_count()}")   // 512 x 32
 // ```
-fn ram_flash(read_size: Int, prog_size: Int, block_size: Int,
-                 block_count: Int) -> RamFlash [mutate]
+fn ram_flash(read_size: Int, prog_size: Int, block_size: Int, block_count: Int) -> RamFlash [mutate]
     ram_counts = list.zeros(block_count)
     ram_bad = list.zeros(block_count)
     ram_nblocks = block_count
@@ -317,7 +315,7 @@ fn read_bytes<D: Flash[e]>(dev: D, block: Int, off: Int, len: Int) -> ?Bytes [e]
         out = bytes.set_u8(out, i, buf[i] as Int)
     Some(out)
 
-fn fresh(bc: Int) -> Volume<RamFlash> [mutate, ffi]
+fn fresh(bc: Int) -> Volume<RamFlash> [mutate]
     ram_recycle()
     let dev = ram_flash(16, 16, 512, bc)
     let _ = nvfs.format(dev, nvfs.default_config())
@@ -331,17 +329,17 @@ fn want(got: FsError, exp: FsError)
 fn pattern(n: Int, seed: Int) -> Bytes
     bytes.from_byte_list(list.map(list.range(0, n), i => (seed + i) % 251))
 
-fn read_all(vol: Volume<RamFlash>, p: Str) -> Bytes [mutate, ffi]
+fn read_all(vol: Volume<RamFlash>, p: Str) -> Bytes [mutate]
     match file_read(vol, p)
         FOk(b)  => b
         FErr(e) => bytes.from_byte_list([])
 
-fn read_err(vol: Volume<RamFlash>, p: Str) -> FsError [mutate, ffi]
+fn read_err(vol: Volume<RamFlash>, p: Str) -> FsError [mutate]
     match file_read(vol, p)
         FOk(b)  => EOk
         FErr(e) => e
 
-fn names(vol: Volume<RamFlash>, p: Str) -> Str [mutate, ffi]
+fn names(vol: Volume<RamFlash>, p: Str) -> Str [mutate]
     match dir_list(vol, p)
         DLErr(e) => "err " + nvfs.err_str(e)
         DLOk(es) =>
@@ -363,12 +361,16 @@ struct FaultFlash
 impl Flash[mutate] for FaultFlash
     fn read_size(self) -> Int
         self.inner.read_size()
+
     fn prog_size(self) -> Int
         self.inner.prog_size()
+
     fn block_size(self) -> Int
         self.inner.block_size()
+
     fn block_count(self) -> Int
         self.inner.block_count()
+
     fn read(self, block: Int, off: Int, len: Int, var dst: Buf) -> Bool [mutate]
         if ff_left == 0
             dst.clear()
@@ -377,10 +379,13 @@ impl Flash[mutate] for FaultFlash
             if ff_left > 0
                 ff_left = ff_left - 1
             self.inner.read(block, off, len, var dst)
+
     fn prog(self, block: Int, off: Int, var data: Buf) -> Bool [mutate]
         self.inner.prog(block, off, var data)
+
     fn erase(self, block: Int) -> Bool [mutate]
         self.inner.erase(block)
+
     fn sync(self) -> Bool [mutate]
         if ff_sync == 0
             false
@@ -408,7 +413,8 @@ fn audit_to<F: FileSystem[e]>(fsys: F, dir: Str, depth: Int) -> Int [e]
     var n = 0
     while true
         match fsys.list_next(var at)
-            None     => break
+            None     =>
+                break
             Some(en) =>
                 let p = (if dir == "/" then "/" else dir + "/") + en.name_str()
                 if en.is_dir
@@ -422,7 +428,8 @@ fn audit_to<F: FileSystem[e]>(fsys: F, dir: Str, depth: Int) -> Int [e]
                             if bytes.len(b) != en.size
                                 return -1
                             n = n + 1
-                        FErr(e) => return -1
+                        FErr(e) =>
+                            return -1
     n
 
 fn put<F: FileSystem[e]>(fsys: F, p: Str, n: Int, seed: Int) [e]
@@ -472,11 +479,11 @@ fn test_the_workload_leaves_a_volume_that_audits()
 
 // Runs `workload` and `churn` on a device whose power is cut after `k`
 // programs and erases, then restores power and remounts.
-fn cut_at(k: Int, tear: Int, bc: Int) -> Int [mutate, ffi]
+fn cut_at(k: Int, tear: Int, bc: Int) -> Int [mutate]
     cut_geo(16, 16, 512, bc, k, tear)
 
 // The same on a device of the given geometry.
-fn cut_geo(rs: Int, ps: Int, bs: Int, bc: Int, k: Int, tear: Int) -> Int [mutate, ffi]
+fn cut_geo(rs: Int, ps: Int, bs: Int, bc: Int, k: Int, tear: Int) -> Int [mutate]
     ram_recycle()
     let dev = ram_flash(rs, ps, bs, bc)
     let _ = nvfs.format(dev, nvfs.default_config())
@@ -510,7 +517,7 @@ fn test_power_cuts_on_a_small_volume()
 
 // A volume on a FaultFlash whose `k`+1st read fails, put through every
 // operation; then the device is remounted with reads restored.
-fn fail_read_at(k: Int) -> Int [mutate, ffi]
+fn fail_read_at(k: Int) -> Int [mutate]
     let vol = fresh(32)
     workload(vol, 1)
     churn(vol, 4)
@@ -544,7 +551,7 @@ fn test_a_failing_read_answers_an_error()
     want(nvfs.mount(dev).status(), EOk)
 
 // Block `b` fails every prog and erase after the volume holds data.
-fn bad_block(b: Int) -> Int [mutate, ffi]
+fn bad_block(b: Int) -> Int [mutate]
     let vol = fresh(16)
     workload(vol, 1)
     ram_mark_bad(b)
@@ -567,7 +574,8 @@ fn test_wear_levelling_moves_a_pair_that_wears_out()
     let c = nvfs.default_config()
     want(nvfs.format(dev, FsConfig { block_cycles: 2, cache_size: c.cache_size,
                                      lookahead_size: c.lookahead_size, name_max: c.name_max,
-                                     file_max: c.file_max, inline_max: c.inline_max }), EOk)
+                                     file_max: c.file_max, inline_max: c.inline_max }),
+                                     EOk)
     let vol = nvfs.mount(dev)
     for r in 0..60
         put(vol, "/hot", 30, r)
@@ -588,7 +596,6 @@ fn test_power_cuts_on_other_geometries()
             test.assert_true(cut_geo(128, 128, 512, 24, k, tear) >= 0, "128/128/512 cut ${k} tear ${tear}")
             test.assert_true(cut_geo(1, 1, 512, 24, k, tear) >= 0, "1/1/512 cut ${k} tear ${tear}")
 
-
 fn worn_config(cycles: Int) -> FsConfig
     let c = nvfs.default_config()
     FsConfig { block_cycles: cycles, cache_size: c.cache_size, lookahead_size: c.lookahead_size,
@@ -597,7 +604,7 @@ fn worn_config(cycles: Int) -> FsConfig
 // A subdirectory rewritten until its pair relocates over and over, on
 // a device whose block `bad` fails (below 0: none) and which `fill`
 // bytes of file data have used up.
-fn wear_dir(bc: Int, bad: Int, fill: Int, cycles: Int) -> Int [mutate, ffi]
+fn wear_dir(bc: Int, bad: Int, fill: Int, cycles: Int) -> Int [mutate]
     ram_recycle()
     let dev = ram_flash(16, 16, 512, bc)
     let _ = nvfs.format(dev, worn_config(cycles))
@@ -649,7 +656,7 @@ fn each_op<F: FileSystem[e]>(fsys: F) [e]
     let _ = fsys.used_blocks()
     let _ = audit(fsys, "/")
 
-fn stocked() -> RamFlash [mutate, ffi]
+fn stocked() -> RamFlash [mutate]
     let vol = fresh(16)
     put(vol, "/big", 1800, 1)
     put(vol, "/in", 20, 2)
@@ -659,7 +666,7 @@ fn stocked() -> RamFlash [mutate, ffi]
 
 // `each_op` on a device whose reads fail after `k` and whose syncs fail
 // after `sk` (a negative count: never), then remounted healthy.
-fn faulty_ops(k: Int, sk: Int) -> Int [mutate, ffi]
+fn faulty_ops(k: Int, sk: Int) -> Int [mutate]
     let dev = stocked()
     ff_left = k
     ff_sync = sk
