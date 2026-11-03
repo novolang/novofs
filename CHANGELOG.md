@@ -5,6 +5,10 @@ All notable changes to novofs are recorded here. The format is
 package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 with the pre-1.0 rule that a breaking change bumps the MINOR number.
 
+## 0.3.2 — 2026-11-03
+
+This release requires novo 0.23.0 or later.
+
 ## 0.3.1 — 2026-10-25
 
 The package needs Novo 0.21.1 or later.  No signature changed.
