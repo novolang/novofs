@@ -116,7 +116,9 @@ fn main() [hw, mutate, time]
         s = Settings { boots: u32_at(buf, 0), rate_hz: u32_at(buf, 4) }
     // One more boot, written as one commit.
     s = Settings { boots: s.boots + 1, rate_hz: s.rate_hz }
-    let _ = vol.file_write("/settings", s)
+    if vol.file_write("/settings", s) != EOk
+        hal.uart.write("settings: write failed\n")
+        return
     hal.uart.write("settings: boots=")
     hal.uart.write(str.from_int(s.boots))
     hal.uart.write("\n")

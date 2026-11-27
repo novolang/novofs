@@ -5,6 +5,10 @@ All notable changes to novofs are recorded here. The format is
 package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 with the pre-1.0 rule that a breaking change bumps the MINOR number.
 
+## 0.3.3 — 2026-11-27
+
+- The README program for the settings record checks the answer of `file_write` and reports a failed write, as `examples/settings.nv` does, instead of binding it to a name that is never read.  No signature of the package changed.
+
 ## 0.3.2 — 2026-11-03
 
 This release requires novo 0.23.0 or later.
