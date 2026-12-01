@@ -1,6 +1,6 @@
 [package]
 name        = "novofs"
-version     = "0.3.3"
+version     = "0.3.4"
 description = "A power-loss-resilient filesystem for a microcontroller's NOR flash, written in novo-lang and modelled on littlefs: a Flash trait a device implements, the device over a board's reserved flash region, copy-on-write metadata pairs, CRC-checked commits, CTZ skip-list files, and a mounted volume whose operations each take a path."
 license     = "Apache-2.0"
 category    = "embedded"
@@ -20,4 +20,4 @@ novo        = ">= 0.23.0"
 [dependencies]
 # CRC-32C, which every record carries, from crc-nv's functions that
 # need no heap.
-crc-nv = "^0.1.6"
+crc-nv = "^0.2.0"

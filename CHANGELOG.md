@@ -5,6 +5,11 @@ All notable changes to novofs are recorded here. The format is
 package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 with the pre-1.0 rule that a breaking change bumps the MINOR number.
 
+## 0.3.4 — 2026-12-02
+
+- The dependency range of crc-nv is `^0.2.0`.  `nvfs` calls `crc.crc32c_step`, which crc-nv 0.2.0 keeps, and a record's stored sum is the same value as before.  No signature, no answer and no byte of a volume changes.
+- `tests/crcvec_tests.nv`, one case: the sum a record stores over `123456789` is 0xE3069283, the first record of the image `tests/fixtures/ops-0.1.0.img` sums to the 0xA62333E3 it stored, and the empty record sums to zero.
+
 ## 0.3.3 — 2026-11-27
 
 - The README program for the settings record checks the answer of `file_write` and reports a failed write, as `examples/settings.nv` does, instead of binding it to a name that is never read.  No signature of the package changed.

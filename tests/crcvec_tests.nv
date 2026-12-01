@@ -1,0 +1,35 @@
+// crcvec_tests.nv — the checksum every record carries, against the
+// catalogue.
+//
+// A record is `[type u8 | flags u8 | len u16 | payload | crc32c u32]`.
+// The package starts the sum at 0xFFFFFFFF, folds each byte of the head
+// and the payload with `crc.crc32c_step` and stores the sum xor
+// 0xFFFFFFFF.  CRC-32C over the nine bytes `123456789` is 0xE3069283,
+// the check value of the Castagnoli polynomial.  The first record of the
+// image `tests/fixtures/ops-0.1.0.img` is the fifteen bytes below, and
+// the four bytes after it, E3 33 23 A6, are its stored sum, 0xA62333E3.
+// Both numbers are computed apart from the package.
+
+use std.bytes
+use std.test
+use crc
+
+// The sum as the package computes it: start, fold, finish.
+fn record_sum(b: Bytes) -> Int
+    var c = 0xFFFFFFFF
+    for i in 0..bytes.len(b)
+        c = crc.crc32c_step(c, bytes.byte_at(b, i) ?? 0)
+    c ^ 0xFFFFFFFF
+
+@test
+fn test_the_sum_a_record_stores_is_the_catalogue_crc_32c() []
+    test.case("the check string sums to the published check value")
+    test.assert_eq(record_sum(bytes.from_str("123456789")), 0xE3069283)
+
+    test.case("the first record of a volume written by novofs 0.1.0 sums to the value it stored")
+    let record = bytes.from_hex("02000b000101640f00000010000000") ?? bytes.zeros(0)
+    test.assert_eq(bytes.len(record), 15)
+    test.assert_eq(record_sum(record), 0xA62333E3)
+
+    test.case("the empty record sums to zero")
+    test.assert_eq(record_sum(bytes.zeros(0)), 0)

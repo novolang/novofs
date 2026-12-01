@@ -3,6 +3,6 @@
 [crc-nv]
 source = "registry"
 url = "https://registry.novo-lang.org"
-req = "^0.1.6"
-version = "0.1.6"
-hash = "9bd6208bf22869394a7c6bd43718a0bb02f3f7d83a6ea1d2ccb20a7ac7335f0f"
+req = "^0.2.0"
+version = "0.2.0"
+hash = "092fcadadf927ea046a8d5151882360d2ab4e45908a92141021998ad9cbb34b3"
