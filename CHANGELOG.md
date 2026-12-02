@@ -5,6 +5,10 @@ All notable changes to novofs are recorded here. The format is
 package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 with the pre-1.0 rule that a breaking change bumps the MINOR number.
 
+## 0.3.5 — 2026-12-02
+
+- `nvfs` checks the room for an inline record with `math.max`; the private `max2` is gone. No signature, no answer and no byte of a volume changes. In a probe of one function on `nrf52-qemu` the image is 6,952 bytes of text with the hand function and with the call. This release requires novo 0.26.10 or later.
+
 ## 0.3.4 — 2026-12-02
 
 - The dependency range of crc-nv is `^0.2.0`.  `nvfs` calls `crc.crc32c_step`, which crc-nv 0.2.0 keeps, and a record's stored sum is the same value as before.  No signature, no answer and no byte of a volume changes.

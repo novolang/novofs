@@ -852,13 +852,6 @@ enum MountRes
 
 // ── Validation ──────────────────────────────────────────────────────
 
-@tier(embedded)
-fn max2(a: Int, b: Int) -> Int
-    if a > b
-        a
-    else
-        b
-
 // EOk when `cfg` and the geometry of `dev` can hold a volume, and
 // EInvalidConfig when they cannot: a read or prog unit larger than a
 // Buf or not dividing the block, fewer than two blocks, a block too
@@ -892,7 +885,7 @@ fn validate<D: Flash[e]>(dev: D, cfg: FsConfig) -> FsError [mutate, e]
         EInvalidConfig
     else if cfg.inline_max < 0 or cfg.inline_max > cfg.cache_size
         EInvalidConfig
-    else if 4 + 2 + cfg.name_max + max2(cfg.inline_max, 8) + 4 > BUF_CAP
+    else if 4 + 2 + cfg.name_max + math.max(cfg.inline_max, 8) + 4 > BUF_CAP
         // the largest dirent record fits a Buf
         EInvalidConfig
     else if 4 + 2 + 2 * cfg.name_max + 4 > BUF_CAP
